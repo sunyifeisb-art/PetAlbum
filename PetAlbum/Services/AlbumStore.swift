@@ -62,6 +62,8 @@ final class AlbumStore: ObservableObject {
     @Published private(set) var hasSeenOnboarding: Bool = false
     /// 收藏筛选（首页用）
     @Published var showFavoritesOnly: Bool = false
+    /// 被用户手动移出的影像，重扫时跳过
+    @Published private(set) var excludedAssetIDs: [String] = []
 
     /// 识别灵敏度（特征距离阈值），越小越严格
     @Published var distanceThreshold: Float = PetClusterer.defaultDistanceThreshold {
@@ -95,6 +97,7 @@ final class AlbumStore: ObservableObject {
         var distanceThreshold: Float
         var maxDayGap: Int
         var hasSeenOnboarding: Bool?
+        var excludedAssetIDs: [String]?
     }
 
     init() {
@@ -164,7 +167,12 @@ final class AlbumStore: ObservableObject {
             return
         }
 
-        let candidates = library.fetchAllMedia()
+        // 建索引：把逐张同步查询变成 O(1) 命中，大相册能省掉数万次查询
+        library.buildIndex()
+
+        // 用户手动移出过的影像不再参与扫描
+        let excluded = Set(excludedAssetIDs)
+        let candidates = library.fetchAllMedia().filter { !excluded.contains($0.id) }
         phase = .listingAssets(candidates.count)
 
         guard !candidates.isEmpty else {
@@ -204,10 +212,14 @@ final class AlbumStore: ObservableObject {
         }.value
 
         phase = .clustering
+        // 索引已完成使命，释放掉省内存
+        library.releaseIndex()
 
         guard !analyzed.isEmpty else {
-            mediaItems = []
-            pets = []
+            // 一张都没识别到，但用户手动填过的东西不能丢：保留原有宠物
+            if pets.isEmpty {
+                mediaItems = []
+            }
             lastScanDate = Date()
             phase = .finished
             save()
@@ -237,59 +249,103 @@ final class AlbumStore: ObservableObject {
     }
 
     private func apply(assignments: [Int], detected: [MediaItem]) {
-        var petByCluster: [Int: Pet] = [:]
-        var updated = detected
+        // 1. 先把这次识别结果按簇归组，同时继承老数据的收藏状态
+        var clusterItems: [Int: [MediaItem]] = [:]
+        var oldFavoriteByAsset: [String: Bool] = [:]
+        for item in mediaItems {
+            oldFavoriteByAsset[item.id] = item.isFavorite
+        }
 
         for (index, clusterID) in assignments.enumerated() where clusterID >= 0 {
-            var item = updated[index]
+            var item = detected[index]
+            // 收藏是用户手动标的，重扫不能丢
+            if let fav = oldFavoriteByAsset[item.id] {
+                item.isFavorite = fav
+            }
+            clusterItems[clusterID, default: []].append(item)
+        }
 
-            if var pet = petByCluster[clusterID] {
-                if item.creationDate < pet.firstSeen {
-                    pet.firstSeen = item.creationDate
-                    pet.coverAssetID = item.id
+        // 2. 老宠物按「影像重叠度」配对到新簇：重叠最多的就是同一只
+        var oldAssetsByPet: [UUID: Set<String>] = [:]
+        for item in mediaItems {
+            if let petID = item.petID {
+                oldAssetsByPet[petID, default: []].insert(item.id)
+            }
+        }
+        var usedOldPets = Set<UUID>()
+        var inherited: [Int: Pet] = [:]
+
+        for (clusterID, items) in clusterItems {
+            let assetIDs = Set(items.map(\.id))
+            var best: (petID: UUID, overlap: Int)?
+            for (petID, oldAssets) in oldAssetsByPet where !usedOldPets.contains(petID) {
+                let overlap = oldAssets.intersection(assetIDs).count
+                if overlap > 0, overlap > (best?.overlap ?? 0) {
+                    best = (petID, overlap)
                 }
-                if item.creationDate > pet.lastSeen {
-                    pet.lastSeen = item.creationDate
-                }
-                if item.kind == .photo {
-                    pet.photoCount += 1
-                } else {
-                    pet.videoCount += 1
-                }
-                item.petID = pet.id
-                petByCluster[clusterID] = pet
+            }
+            guard let best,
+                  let oldPet = pets.first(where: { $0.id == best.petID }) else { continue }
+            usedOldPets.insert(best.petID)
+
+            // 3. 继承用户手填的一切：名字、生日、备注、收藏、封面
+            var pet = oldPet
+            if let cover = pet.coverAssetID, !assetIDs.contains(cover) {
+                pet.coverAssetID = items.min(by: { $0.creationDate < $1.creationDate })?.id
+            }
+            inherited[clusterID] = pet
+        }
+
+        // 4. 重建每只宠物的统计
+        var petByCluster: [Int: Pet] = [:]
+        var updated = detected
+        var indexByAsset: [String: Int] = [:]
+        for (index, item) in updated.enumerated() {
+            indexByAsset[item.id] = index
+        }
+
+        var autoNameIndex = 0
+        for (clusterID, items) in clusterItems {
+            let sorted = items.sorted { $0.creationDate < $1.creationDate }
+            guard let first = sorted.first, let last = sorted.last else { continue }
+
+            var pet: Pet
+            if let old = inherited[clusterID] {
+                pet = old
             } else {
-                let pet = Pet(
-                    name: defaultName(for: item.species, existing: petByCluster.count),
-                    species: item.species,
-                    coverAssetID: item.id,
-                    firstSeen: item.creationDate,
-                    lastSeen: item.creationDate,
-                    photoCount: item.kind == .photo ? 1 : 0,
-                    videoCount: item.kind == .video ? 1 : 0
+                pet = Pet(
+                    name: defaultName(for: first.species, existing: autoNameIndex),
+                    species: first.species,
+                    coverAssetID: first.id,
+                    firstSeen: first.creationDate,
+                    lastSeen: last.creationDate,
+                    photoCount: 0,
+                    videoCount: 0
                 )
-                item.petID = pet.id
-                petByCluster[clusterID] = pet
+                autoNameIndex += 1
             }
-            updated[index] = item
+
+            pet.species = first.species
+            pet.firstSeen = first.creationDate
+            pet.lastSeen = last.creationDate
+            pet.photoCount = sorted.filter { $0.kind == .photo }.count
+            pet.videoCount = sorted.filter { $0.kind == .video }.count
+            if pet.coverAssetID == nil || !items.contains(where: { $0.id == pet.coverAssetID }) {
+                pet.coverAssetID = first.id
+            }
+
+            for item in sorted {
+                if let index = indexByAsset[item.id] {
+                    updated[index].petID = pet.id
+                }
+            }
+            petByCluster[clusterID] = pet
         }
 
-        var newPets = Array(petByCluster.values)
-
-        // 用户改过的名字要保留
-        for index in newPets.indices {
-            if let old = pets.first(where: {
-                $0.species == newPets[index].species && $0.isUserNamed
-            }) {
-                newPets[index].name = old.name
-                newPets[index].isUserNamed = true
-            }
-        }
-
-        newPets.sort { $0.totalCount > $1.totalCount }
+        let newPets = petByCluster.values.sorted { $0.totalCount > $1.totalCount }
 
         mediaItems = updated.filter { $0.petID != nil }
-        pets = newPets
+        pets = Array(newPets)
         lastScanDate = Date()
         phase = .finished
         save()
@@ -321,13 +377,23 @@ final class AlbumStore: ObservableObject {
     }
 
     /// 把某张影像从这只宠物移出去（识别错了的兜底）
+    /// 记入排除名单，重扫时不会再把它拉回来
     func removeMedia(assetID: String) {
         guard let index = mediaItems.firstIndex(where: { $0.id == assetID }) else { return }
         let petID = mediaItems[index].petID
         mediaItems.remove(at: index)
+        if !excludedAssetIDs.contains(assetID) {
+            excludedAssetIDs.append(assetID)
+        }
         if let petID = petID {
             recount(petID: petID)
         }
+        save()
+    }
+
+    /// 撤销排除，让这张影像下次扫描时可以重新参与归类
+    func restoreMedia(assetID: String) {
+        excludedAssetIDs.removeAll { $0 == assetID }
         save()
     }
 
@@ -563,7 +629,8 @@ final class AlbumStore: ObservableObject {
             lastScanDate: lastScanDate,
             distanceThreshold: distanceThreshold,
             maxDayGap: maxDayGap,
-            hasSeenOnboarding: hasSeenOnboarding
+            hasSeenOnboarding: hasSeenOnboarding,
+            excludedAssetIDs: excludedAssetIDs
         )
         if let data = try? encoder.encode(meta) {
             try? data.write(to: metaFile, options: .atomic)
@@ -588,6 +655,7 @@ final class AlbumStore: ObservableObject {
             distanceThreshold = meta.distanceThreshold
             maxDayGap = meta.maxDayGap
             hasSeenOnboarding = meta.hasSeenOnboarding ?? false
+            excludedAssetIDs = meta.excludedAssetIDs ?? []
         }
         if !pets.isEmpty {
             phase = .finished

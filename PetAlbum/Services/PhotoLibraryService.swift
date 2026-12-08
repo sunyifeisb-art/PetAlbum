@@ -11,9 +11,15 @@ final class PhotoLibraryService {
 
     private let imageManager = PHCachingImageManager()
     private let thumbnailCache = NSCache<NSString, UIImage>()
+    /// PHAsset 查询是同步且昂贵的操作，按 identifier 缓存，避免每张图都重新 fetch
+    private let assetCache = NSCache<NSString, PHAsset>()
+    /// 全量 asset 索引，扫描时一次性建好，后续 O(1) 命中
+    private var assetIndex: [String: PHAsset] = [:]
+    private let indexLock = NSLock()
 
     private init() {
         thumbnailCache.countLimit = 600
+        assetCache.countLimit = 4000
     }
 
     // MARK: - 权限
@@ -65,7 +71,43 @@ final class PhotoLibraryService {
     }
 
     func asset(for identifier: String) -> PHAsset? {
-        PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
+        if let cached = assetCache.object(forKey: identifier as NSString) {
+            return cached
+        }
+        indexLock.lock()
+        let indexed = assetIndex[identifier]
+        indexLock.unlock()
+        if let indexed {
+            assetCache.setObject(indexed, forKey: identifier as NSString)
+            return indexed
+        }
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else {
+            return nil
+        }
+        assetCache.setObject(asset, forKey: identifier as NSString)
+        return asset
+    }
+
+    /// 一次性把所有 asset 放进索引，扫描阶段省掉成千上万次同步查询
+    func buildIndex() {
+        let assets = PHAsset.fetchAssets(with: nil)
+        var map: [String: PHAsset] = [:]
+        map.reserveCapacity(assets.count)
+        assets.enumerateObjects { asset, _, _ in
+            map[asset.localIdentifier] = asset
+        }
+        indexLock.lock()
+        assetIndex = map
+        indexLock.unlock()
+        assetCache.removeAllObjects()
+    }
+
+    /// 释放索引，扫描结束后调用，回收内存
+    func releaseIndex() {
+        indexLock.lock()
+        assetIndex = [:]
+        indexLock.unlock()
+        assetCache.removeAllObjects()
     }
 
     // MARK: - 取图（识别用）

@@ -8,16 +8,41 @@ struct GlassSurface: ViewModifier {
     var tint: Color?
     var interactive: Bool = false
     var strokeOpacity: Double = 0.45
+    /// 是否叠一层顶部高光，让玻璃有真实的厚度感
+    var highlight: Bool = true
+
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
-            content.glassEffect(glass, in: shape)
+            content
+                .glassEffect(glass, in: shape)
+                .overlay {
+                    if highlight {
+                        shape
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(colorScheme == .dark ? 0.30 : 0.65),
+                                        Color.white.opacity(0.02)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.8
+                            )
+                            .allowsHitTesting(false)
+                    }
+                }
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: 0.9))
-                .shadow(color: Color.black.opacity(0.07), radius: 20, x: 0, y: 10)
+                .overlay(shape.strokeBorder(Theme.glassStroke, lineWidth: 0.9))
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.07),
+                    radius: 20, x: 0, y: 10
+                )
         }
     }
 
@@ -36,14 +61,16 @@ extension View {
         cornerRadius: CGFloat = Theme.cardRadius,
         tint: Color? = nil,
         interactive: Bool = false,
-        strokeOpacity: Double = 0.45
+        strokeOpacity: Double = 0.45,
+        highlight: Bool = true
     ) -> some View {
         modifier(
             GlassSurface(
                 cornerRadius: cornerRadius,
                 tint: tint,
                 interactive: interactive,
-                strokeOpacity: strokeOpacity
+                strokeOpacity: strokeOpacity,
+                highlight: highlight
             )
         )
     }
@@ -123,6 +150,10 @@ struct PrimaryGlassButton: View {
                     endPoint: .bottomTrailing
                 ),
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
             )
             .shadow(color: Theme.accent.opacity(0.35), radius: 16, y: 8)
         }
