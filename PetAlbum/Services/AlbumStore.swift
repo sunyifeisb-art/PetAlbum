@@ -68,6 +68,8 @@ final class AlbumStore: ObservableObject {
     @Published private(set) var pinnedAssetIDs: [String] = []
     /// 相册有新内容，提示用户可以更新
     @Published private(set) var hasLibraryChanges = false
+    /// 上次扫描里因为不在本机而跳过的影像数（iCloud 优化存储）
+    @Published private(set) var skippedCloudCount = 0
 
     /// 识别灵敏度（特征距离阈值），越小越严格
     @Published var distanceThreshold: Float = PetClusterer.defaultDistanceThreshold {
@@ -223,17 +225,23 @@ final class AlbumStore: ObservableObject {
         cancelFlag = flag
 
         // 识别放到后台线程，主线程只负责刷新进度
-        let analyzed: [(item: MediaItem, print: [Float]?)] = await Task.detached(priority: .userInitiated) { [weak self] in
-            var output: [(MediaItem, [Float]?)] = []
+        let analyzed: (items: [(item: MediaItem, print: [Float]?)], skipped: Int) = await Task.detached(priority: .userInitiated) { [weak self] in
+            var output: [(item: MediaItem, print: [Float]?)] = []
             output.reserveCapacity(candidates.count)
             let library = PhotoLibraryService.shared
+
+            var skipped = 0
 
             for (index, candidate) in candidates.enumerated() {
                 // 取消时保留已识别的部分，不白扫
                 if flag.isSet { break }
 
-                if let cgImage = library.requestAnalysisImage(for: candidate.id),
-                   let result = AnimalDetector.detect(in: cgImage) {
+                guard let cgImage = library.requestAnalysisImage(for: candidate.id) else {
+                    // 开了 iCloud 优化存储、原图不在本机：跳过并计数，别让它拖死扫描
+                    skipped += 1
+                    continue
+                }
+                if let result = AnimalDetector.detect(in: cgImage) {
                     var item = candidate
                     item.species = result.species
                     item.confidence = result.confidence
@@ -246,14 +254,17 @@ final class AlbumStore: ObservableObject {
                     await self?.updateProgress(done: processed, total: candidates.count)
                 }
             }
-            return output
+            return (output, skipped)
         }.value
 
         phase = .clustering
+        skippedCloudCount = analyzed.skipped
         // 索引已完成使命，释放掉省内存
         library.releaseIndex()
 
-        guard !analyzed.isEmpty else {
+        let analyzedItems = analyzed.items
+
+        guard !analyzedItems.isEmpty else {
             guard generation == scanGeneration else { return }
             // 一张都没识别到，但用户手动填过的东西不能丢：保留原有宠物
             if pets.isEmpty {
@@ -265,8 +276,8 @@ final class AlbumStore: ObservableObject {
             return
         }
 
-        let items = analyzed.map { $0.item }
-        let prints = analyzed.map { $0.print }
+        let items = analyzedItems.map { $0.item }
+        let prints = analyzedItems.map { $0.print }
 
         // 聚类同样放到后台
         let assignments = await Task.detached(priority: .userInitiated) {

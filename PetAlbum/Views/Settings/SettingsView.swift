@@ -96,6 +96,13 @@ struct SettingsView: View {
                             InfoLine(label: "上次扫描", value: lastScanText)
                             Divider().opacity(0.4)
                             InfoLine(label: "已归类", value: "\(store.pets.count) 只 · \(store.totalMediaCount) 条影像")
+                            if store.skippedCloudCount > 0 {
+                                Divider().opacity(0.4)
+                                InfoLine(
+                                    label: "未在本机",
+                                    value: "\(store.skippedCloudCount) 条（iCloud 上，未下载）"
+                                )
+                            }
                         }
                     }
 

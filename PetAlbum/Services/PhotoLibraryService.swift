@@ -155,7 +155,10 @@ final class PhotoLibraryService: NSObject {
         options.isSynchronous = true
         options.deliveryMode = .fastFormat
         options.resizeMode = .fast
-        options.isNetworkAccessAllowed = true
+        // 识别阶段只读本机已有的数据。开了「优化存储」时若允许联网，
+        // 每张图都要等 iCloud 下载，几千张会把扫描拖成几小时。
+        // 拿不到就跳过这一张，总比整个扫描卡住好。
+        options.isNetworkAccessAllowed = false
 
         var result: CGImage?
         imageManager.requestImage(
