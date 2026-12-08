@@ -172,39 +172,31 @@ final class AlbumStore: ObservableObject {
         let gap = maxDayGap
 
         // 识别放到后台线程，主线程只负责刷新进度
-        let analyzed: [(item: MediaItem, print: [Float]?)] = await withTaskCancellationHandler {
-            await Task.detached(priority: .userInitiated) { [weak self] in
-                var output: [(MediaItem, [Float]?)] = []
-                output.reserveCapacity(candidates.count)
-                let library = PhotoLibraryService.shared
+        let analyzed: [(item: MediaItem, print: [Float]?)] = await Task.detached(priority: .userInitiated) { [weak self] in
+            var output: [(MediaItem, [Float]?)] = []
+            output.reserveCapacity(candidates.count)
+            let library = PhotoLibraryService.shared
 
-                for (index, candidate) in candidates.enumerated() {
-                    if Task.isCancelled { return [] }
+            for (index, candidate) in candidates.enumerated() {
+                // 取消时保留已识别的部分，不白扫
+                if Task.isCancelled { break }
 
-                    if let cgImage = library.requestAnalysisImage(for: candidate.id),
-                       let result = AnimalDetector.detect(in: cgImage) {
-                        var item = candidate
-                        item.species = result.species
-                        item.confidence = result.confidence
-                        output.append((item, result.featurePrint))
-                    }
-
-                    // 每 10 张回主线程更新一次进度
-                    let processed = index + 1
-                    if processed % 10 == 0 || processed == candidates.count {
-                        await self?.updateProgress(done: processed, total: candidates.count)
-                    }
+                if let cgImage = library.requestAnalysisImage(for: candidate.id),
+                   let result = AnimalDetector.detect(in: cgImage) {
+                    var item = candidate
+                    item.species = result.species
+                    item.confidence = result.confidence
+                    output.append((item, result.featurePrint))
                 }
-                return output
-            }.value
-        } onCancel: {
-            // 取消时 detached 任务靠 Task.isCancelled 自行退出
-        }
 
-        if Task.isCancelled {
-            phase = .idle
-            return
-        }
+                // 每 10 张回主线程更新一次进度
+                let processed = index + 1
+                if processed % 10 == 0 || processed == candidates.count {
+                    await self?.updateProgress(done: processed, total: candidates.count)
+                }
+            }
+            return output
+        }.value
 
         phase = .clustering
 

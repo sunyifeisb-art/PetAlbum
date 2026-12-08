@@ -68,18 +68,19 @@ enum AnimalDetector {
         }
 
         if let observations = classifyRequest.results {
-            var bestScore: Float = 0
+            var best: (AnimalSpecies, Float)?
             for observation in observations {
                 let identifier = observation.identifier.lowercased()
                 guard containsAnimalKeyword(identifier) else { continue }
-                if observation.confidence > bestScore {
-                    bestScore = observation.confidence
+                let species = speciesForClassifierLabel(identifier)
+                if best == nil || observation.confidence > best!.1 {
+                    best = (species, observation.confidence)
                 }
             }
-            if bestScore >= minConfidence {
+            if let best = best, best.1 >= minConfidence {
                 return DetectionResult(
-                    species: .other,
-                    confidence: bestScore,
+                    species: best.0,
+                    confidence: best.1,
                     featurePrint: featurePrint(in: cgImage)
                 )
             }
@@ -119,6 +120,17 @@ enum AnimalDetector {
             sum += diff * diff
         }
         return sqrt(sum)
+    }
+
+    /// 把分类器标签映射回物种（兜底路径同样要区分猫狗）
+    private static func speciesForClassifierLabel(_ identifier: String) -> AnimalSpecies {
+        for keyword in AnimalSpecies.cat.classifierKeywords where identifier.contains(keyword) {
+            return .cat
+        }
+        for keyword in AnimalSpecies.dog.classifierKeywords where identifier.contains(keyword) {
+            return .dog
+        }
+        return .other
     }
 
     private static func containsAnimalKeyword(_ identifier: String) -> Bool {
