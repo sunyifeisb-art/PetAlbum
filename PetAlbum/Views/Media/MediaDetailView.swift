@@ -12,66 +12,142 @@ struct MediaDetailView: View {
 
     @State private var index: Int = 0
     @State private var showChrome = true
-    @State private var dragOffset: CGFloat = 0
-    @State private var isLeaving = false
+    @State private var pageDrag: CGFloat = 0
+    @State private var verticalDrag: CGFloat = 0
+    @State private var axis: DragAxis?
+    @State private var isZoomed = false
+    @State private var pageWidth: CGFloat = 1
+
+    private enum DragAxis { case horizontal, vertical }
 
     private var current: MediaItem? {
-        guard items.indices.contains(index) else { return nil }
-        return items[index]
+        items.indices.contains(index) ? items[index] : nil
     }
 
     var body: some View {
-        ZStack {
-            Color.black
-                .opacity(1 - min(abs(dragOffset) / 400, 0.6))
-                .ignoresSafeArea()
+        GeometryReader { proxy in
+            let w = max(proxy.size.width, 1)
+            let h = max(proxy.size.height, 1)
 
-            TabView(selection: $index) {
-                ForEach(items.indices, id: \.self) { offset in
-                    MediaPage(
-                        item: items[offset],
-                        isActive: offset == index,
-                        onSingleTap: { withAnimation(.easeInOut(duration: 0.2)) { showChrome.toggle() } }
-                    )
-                    .tag(offset)
+            ZStack {
+                Color.black
+                    .opacity(1 - min(abs(verticalDrag) / 400, 0.6))
+                    .ignoresSafeArea()
+
+                // 只渲染当前页与左右各一页，避免上百张原图同时进内存
+                HStack(spacing: 0) {
+                    ForEach(items.indices, id: \.self) { i in
+                        Group {
+                            if abs(i - index) <= 1 {
+                                MediaPage(
+                                    item: items[i],
+                                    isActive: i == index,
+                                    onZoomChanged: { zoomed in
+                                        if i == index { isZoomed = zoomed }
+                                    },
+                                    onSingleTap: {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            showChrome.toggle()
+                                        }
+                                    }
+                                )
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .frame(width: w, height: h)
+                    }
+                }
+                .offset(x: -CGFloat(index) * w + pageDrag, y: verticalDrag)
+                .scaleEffect(1 - min(abs(verticalDrag) / 2000, 0.12))
+
+                if showChrome {
+                    topBar.transition(.opacity)
+                    bottomBar.transition(.opacity)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
-            .offset(y: dragOffset)
-            .scaleEffect(1 - min(abs(dragOffset) / 2000, 0.12))
-
-            if showChrome {
-                topBar.transition(.opacity)
-                bottomBar.transition(.opacity)
+            .frame(width: w, height: h)
+            .contentShape(Rectangle())
+            .gesture(contentGesture)
+            .onAppear {
+                pageWidth = w
+                if index == 0 {
+                    index = items.firstIndex { $0.id == startID } ?? 0
+                }
+            }
+            .onChange(of: w) { _, newValue in
+                pageWidth = max(newValue, 1)
             }
         }
-        .gesture(dismissGesture)
+        .ignoresSafeArea()
+        .background(Color.black)
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .statusBarHidden(!showChrome)
-        .onAppear {
-            index = items.firstIndex { $0.id == startID } ?? 0
-        }
     }
 
-    // MARK: - 下拉关闭
+    // MARK: - 横向翻页 / 下拉关闭（同一手势，先判方向）
 
-    private var dismissGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
+    private var contentGesture: some Gesture {
+        DragGesture(minimumDistance: 10)
             .onChanged { value in
-                // 只接管明显向下的竖直拖动，横向留给翻页
-                guard value.translation.height > 0,
-                      value.translation.height > abs(value.translation.width) else { return }
-                dragOffset = value.translation.height
+                guard !isZoomed else { return }
+
+                if axis == nil {
+                    axis = abs(value.translation.width) > abs(value.translation.height)
+                        ? .horizontal
+                        : .vertical
+                }
+
+                switch axis {
+                case .horizontal:
+                    var dx = value.translation.width
+                    // 首尾页加阻尼，明确告诉手指已经到头
+                    if (index == 0 && dx > 0) || (index >= items.count - 1 && dx < 0) {
+                        dx *= 0.32
+                    }
+                    pageDrag = dx
+                case .vertical:
+                    if value.translation.height > 0 {
+                        verticalDrag = value.translation.height
+                    }
+                case .none:
+                    break
+                }
             }
             .onEnded { value in
-                if value.translation.height > 120 || value.predictedEndTranslation.height > 260 {
-                    isLeaving = true
-                    dismiss()
-                } else {
+                defer { axis = nil }
+                guard !isZoomed else { return }
+
+                switch axis {
+                case .horizontal:
+                    let dx = value.translation.width
+                    let predicted = value.predictedEndTranslation.width
+                    let threshold = pageWidth * 0.22
+                    var target = index
+                    if (dx < -threshold || predicted < -pageWidth * 0.5), index < items.count - 1 {
+                        target += 1
+                    } else if (dx > threshold || predicted > pageWidth * 0.5), index > 0 {
+                        target -= 1
+                    }
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        index = target
+                        pageDrag = 0
+                    }
+                case .vertical:
+                    if value.translation.height > 120
+                        || value.predictedEndTranslation.height > 260 {
+                        Haptics.tap()
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            verticalDrag = 0
+                        }
+                    }
+                case .none:
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                        dragOffset = 0
+                        pageDrag = 0
+                        verticalDrag = 0
                     }
                 }
             }
@@ -178,6 +254,7 @@ struct MediaDetailView: View {
 private struct MediaPage: View {
     let item: MediaItem
     let isActive: Bool
+    var onZoomChanged: (Bool) -> Void
     let onSingleTap: () -> Void
 
     @State private var image: UIImage?
@@ -186,6 +263,9 @@ private struct MediaPage: View {
     @State private var gestureZoom: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    @State private var containerSize: CGSize = .zero
+
+    private var isZoomed: Bool { zoom > 1.02 }
 
     var body: some View {
         GeometryReader { proxy in
@@ -210,7 +290,8 @@ private struct MediaPage: View {
                             .scaleEffect(zoom * gestureZoom)
                             .offset(offset)
                             .gesture(magnification)
-                            .simultaneousGesture(drag)
+                            // 放大时由子视图接管拖动；未放大时它什么都不做，交给父视图翻页
+                            .simultaneousGesture(panGesture)
                             .onTapGesture(count: 2) { toggleZoom() }
                             .onTapGesture(count: 1) { onSingleTap() }
                     } else {
@@ -220,6 +301,7 @@ private struct MediaPage: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .task(id: item.id) {
+                containerSize = proxy.size
                 resetTransform()
                 if item.kind == .photo {
                     image = await PhotoLibraryService.shared.loadFullImage(
@@ -238,22 +320,40 @@ private struct MediaPage: View {
         }
     }
 
+    // MARK: - 变换
+
     private func resetTransform() {
         zoom = 1
         gestureZoom = 1
         offset = .zero
         lastOffset = .zero
+        onZoomChanged(false)
     }
 
     private func toggleZoom() {
         Haptics.tap()
+        let willZoom = !isZoomed
         withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
-            if zoom > 1 {
-                resetTransform()
-            } else {
+            if willZoom {
                 zoom = 2.4
+            } else {
+                zoom = 1
+                gestureZoom = 1
+                offset = .zero
+                lastOffset = .zero
             }
         }
+        onZoomChanged(willZoom)
+    }
+
+    /// 把平移限制在放大后的画面范围内，避免把图拖出屏幕
+    private func clamp(_ value: CGSize, scale: CGFloat) -> CGSize {
+        let maxX = max((scale - 1) * containerSize.width / 2, 0)
+        let maxY = max((scale - 1) * containerSize.height / 2, 0)
+        return CGSize(
+            width: min(max(value.width, -maxX), maxX),
+            height: min(max(value.height, -maxY), maxY)
+        )
     }
 
     private var magnification: some Gesture {
@@ -266,25 +366,27 @@ private struct MediaPage: View {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                     zoom = total
                     gestureZoom = 1
-                    if total <= 1.02 {
-                        offset = .zero
-                        lastOffset = .zero
-                    }
+                    offset = total <= 1.02 ? .zero : clamp(offset, scale: total)
+                    lastOffset = offset
                 }
+                onZoomChanged(total > 1.02)
             }
     }
 
-    private var drag: some Gesture {
+    private var panGesture: some Gesture {
         DragGesture()
             .onChanged { value in
-                guard zoom > 1 else { return }
-                offset = CGSize(
-                    width: lastOffset.width + value.translation.width,
-                    height: lastOffset.height + value.translation.height
+                guard isZoomed else { return }
+                offset = clamp(
+                    CGSize(
+                        width: lastOffset.width + value.translation.width,
+                        height: lastOffset.height + value.translation.height
+                    ),
+                    scale: zoom
                 )
             }
             .onEnded { _ in
-                guard zoom > 1 else { return }
+                guard isZoomed else { return }
                 lastOffset = offset
             }
     }
