@@ -65,6 +65,17 @@ struct SettingsView: View {
                         }
                     }
 
+                    if PhotoLibraryService.shared.isLimited() {
+                        SectionCard(
+                            title: "只授权了部分照片",
+                            subtitle: "当前只能访问你选中的那些照片，新拍的不会自动出现在这里"
+                        ) {
+                            SecondaryGlassButton(title: "追加更多照片", systemImage: "photo.badge.plus") {
+                                PhotoLibraryService.shared.presentLimitedPicker(from: keyWindowRoot())
+                            }
+                        }
+                    }
+
                     VStack(spacing: 10) {
                         SecondaryGlassButton(title: "重新扫描相册", systemImage: "arrow.clockwise") {
                             // 不清空：apply() 会按影像交集把名字/生日/备注/收藏原样继承回来
@@ -119,6 +130,18 @@ struct SettingsView: View {
             }
         }
         .presentationDetents([.large])
+    }
+
+    /// 拿最前面的视图控制器，交给系统相册选择器用
+    private func keyWindowRoot() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        var controller = scene?.keyWindow?.rootViewController
+        while let presented = controller?.presentedViewController {
+            controller = presented
+        }
+        return controller
     }
 
     private var appVersion: String {

@@ -5,9 +5,14 @@ import AVFoundation
 import CoreGraphics
 
 /// 相册访问与缩略图加载
-final class PhotoLibraryService {
+final class PhotoLibraryService: NSObject {
 
     static let shared = PhotoLibraryService()
+
+    /// 相册内容发生变化（新拍了照片、删了照片、改了收藏）
+    var onChange: (() -> Void)?
+
+    private var isObserving = false
 
     private let imageManager = PHCachingImageManager()
     private let thumbnailCache = NSCache<NSString, UIImage>()
@@ -17,9 +22,35 @@ final class PhotoLibraryService {
     private var assetIndex: [String: PHAsset] = [:]
     private let indexLock = NSLock()
 
-    private init() {
+    private override init() {
+        super.init()
         thumbnailCache.countLimit = 600
         assetCache.countLimit = 4000
+    }
+
+    // MARK: - 变更监听
+
+    /// 开始监听相册变化。新拍的照片不会再被漏掉。
+    func startObservingChanges() {
+        guard !isObserving else { return }
+        isObserving = true
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    func stopObservingChanges() {
+        guard isObserving else { return }
+        isObserving = false
+        PHPhotoLibrary.shared().unregisterChangeObserver(self)
+    }
+
+    /// 受限访问时，让用户追加授权的照片
+    func presentLimitedPicker(from controller: UIViewController?) {
+        guard let controller else { return }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller)
+    }
+
+    func isLimited() -> Bool {
+        PHPhotoLibrary.authorizationStatus(for: .readWrite) == .limited
     }
 
     // MARK: - 权限
@@ -214,5 +245,19 @@ final class PhotoLibraryService {
             contentMode: .aspectFill,
             options: nil
         )
+    }
+}
+
+// MARK: - 相册变化
+
+extension PhotoLibraryService: PHPhotoLibraryChangeObserver {
+    func photoLibraryDidChange(_ changeInstance: PHChange) {
+        // 索引和缩略图都可能过期，直接丢弃重来
+        releaseIndex()
+        thumbnailCache.removeAllObjects()
+        assetCache.removeAllObjects()
+        DispatchQueue.main.async { [weak self] in
+            self?.onChange?()
+        }
     }
 }

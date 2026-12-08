@@ -16,6 +16,14 @@ struct HomeView: View {
             VStack(spacing: 18) {
                 HomeSummaryCard()
 
+                if store.hasLibraryChanges {
+                    LibraryChangedBanner {
+                        Haptics.tap()
+                        store.startScan()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
                 if store.showFavoritesOnly {
                     let favorites = store.favoriteMedia
                     GlassSectionHeader(title: "收藏的瞬间", subtitle: "\(favorites.count) 张")
@@ -72,6 +80,45 @@ struct HomeView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - 相册有新内容
+
+private struct LibraryChangedBanner: View {
+    let onRescan: () -> Void
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 30, height: 30)
+                .background(Theme.accentSoft, in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("相册里有新影像")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.primaryText)
+                Text("更新一下，把新拍的也归进来")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+
+            Spacer(minLength: 6)
+
+            Button(action: onRescan) {
+                Text("更新")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Theme.accent, in: Capsule())
+            }
+            .buttonStyle(PressableButtonStyle())
+        }
+        .padding(12)
+        .glassSurface(cornerRadius: 20)
     }
 }
 

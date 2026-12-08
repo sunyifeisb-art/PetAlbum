@@ -66,6 +66,8 @@ final class AlbumStore: ObservableObject {
     @Published private(set) var excludedAssetIDs: [String] = []
     /// 被用户手动改过归属的影像，重扫时沿用原来的宠物
     @Published private(set) var pinnedAssetIDs: [String] = []
+    /// 相册有新内容，提示用户可以更新
+    @Published private(set) var hasLibraryChanges = false
 
     /// 识别灵敏度（特征距离阈值），越小越严格
     @Published var distanceThreshold: Float = PetClusterer.defaultDistanceThreshold {
@@ -118,6 +120,12 @@ final class AlbumStore: ObservableObject {
 
     init() {
         load()
+        library.onChange = { [weak self] in
+            guard let self else { return }
+            // 只在已有结果时提示；首次扫描由界面自己触发
+            guard !self.phase.isRunning else { return }
+            self.hasLibraryChanges = true
+        }
     }
 
     // MARK: - 查询
@@ -162,6 +170,7 @@ final class AlbumStore: ObservableObject {
     }
 
     func startScan() {
+        hasLibraryChanges = false
         // 先叫停上一次：识别跑在 detached 任务里，不继承 cancel，
         // 只 cancel 外层会让旧扫描继续跑完并 apply()，把新结果覆盖掉。
         cancelFlag?.set()

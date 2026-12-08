@@ -44,6 +44,8 @@ struct ContentView: View {
                 SettingsView()
             }
             .task {
+                // 相册变化监听：新拍的照片不会再被漏掉
+                PhotoLibraryService.shared.startObservingChanges()
                 // 引导还没看完就不要抢先弹权限；等用户真正进入主界面再续扫
                 guard store.hasSeenOnboarding else { return }
                 store.startScanIfNeeded()
