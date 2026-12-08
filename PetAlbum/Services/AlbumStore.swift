@@ -69,12 +69,21 @@ final class AlbumStore: ObservableObject {
 
     /// 识别灵敏度（特征距离阈值），越小越严格
     @Published var distanceThreshold: Float = PetClusterer.defaultDistanceThreshold {
-        didSet { saveSettings() }
+        didSet {
+            guard !isLoading else { return }
+            saveSettings()
+        }
     }
     /// 两次出现之间允许的最大间隔天数
     @Published var maxDayGap: Int = PetClusterer.defaultMaxDayGap {
-        didSet { saveSettings() }
+        didSet {
+            guard !isLoading else { return }
+            saveSettings()
+        }
     }
+
+    /// load() 期间要屏蔽 didSet 回写，否则读出来的设置会被默认值覆盖
+    private var isLoading = false
 
     private let library = PhotoLibraryService.shared
     private var scanTask: Task<Void, Never>?
@@ -750,6 +759,8 @@ final class AlbumStore: ObservableObject {
     }
 
     private func load() {
+        isLoading = true
+        defer { isLoading = false }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
