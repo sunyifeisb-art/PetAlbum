@@ -2,9 +2,10 @@ name: PetAlbum
 options:
   bundleIdPrefix: com.petalbum
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "18.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
+  groupSortPosition: top
 
 settings:
   base:
@@ -13,15 +14,16 @@ settings:
     CODE_SIGN_IDENTITY: ""
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGNING_ALLOWED: "NO"
-    ENABLE_BITCODE: "NO"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
+    SWIFT_STRICT_CONCURRENCY: minimal
 
 targets:
   PetAlbum:
     type: application
     platform: iOS
-    deploymentTarget: "16.0"
+    deploymentTarget: "18.0"
     sources:
       - path: PetAlbum
     settings:
@@ -29,18 +31,20 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.petalbum.app
         INFOPLIST_FILE: PetAlbum/App/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_EMIT_LOC_STRINGS: "YES"
         GENERATE_INFOPLIST_FILE: "NO"
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGNING_ALLOWED: "NO"
         CODE_SIGN_IDENTITY: ""
+        SUPPORTS_MACCATALYST: "NO"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
     info:
       path: PetAlbum/App/Info.plist
       properties:
         CFBundleDisplayName: 宠物相册
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "2.0.0"
+        CFBundleVersion: "2"
         UILaunchScreen:
           UIColorName: ""
         UISupportedInterfaceOrientations:
@@ -50,11 +54,13 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSPhotoLibraryUsageDescription: 需要读取相册中的照片和视频，用于自动识别并归类你的宠物影像。
-        NSPhotoLibraryAddUsageDescription: 需要写入相册权限，用于导出整理后的宠物成长相册。
+        NSPhotoLibraryUsageDescription: 需要读取相册中的照片和视频，用于自动识别并归类你的宠物影像。所有识别都在本机完成，影像不会上传。
+        NSPhotoLibraryAddUsageDescription: 用于把整理好的宠物成长海报保存到你的相册。
         NSCameraUsageDescription: 需要使用相机拍摄宠物照片并加入成长相册。
         NSMicrophoneUsageDescription: 录制宠物视频时需要访问麦克风。
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIRequiredDeviceCapabilities:
           - arm64
+        UIUserInterfaceStyle: Automatic
+        ITSAppUsesNonExemptEncryption: false

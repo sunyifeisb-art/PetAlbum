@@ -1,41 +1,48 @@
 import SwiftUI
 import UIKit
 
-/// 异步缩略图：图片请求放到后台队列，避免同步请求卡主线程
+/// 异步缩略图：请求放到后台队列，带淡入
 struct AsyncThumbnail: View {
     let assetID: String
     let targetSize: CGSize
     var contentMode: ContentMode = .fill
     var cornerRadius: CGFloat = 0
+    var showsPlaceholderIcon: Bool = true
 
     @State private var image: UIImage?
+    @State private var didAppear = false
 
     var body: some View {
         ZStack {
-            if let image = image {
+            if let image {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity)
             } else {
                 Rectangle()
                     .fill(Theme.accentSoft)
-                    .overlay(
-                        Image(systemName: "photo")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.accent.opacity(0.35))
-                    )
+                    .overlay {
+                        if showsPlaceholderIcon {
+                            Image(systemName: "photo")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.accent.opacity(0.35))
+                        }
+                    }
             }
         }
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .opacity(didAppear ? 1 : 0)
+        .onAppear { didAppear = true }
         .task(id: assetID) {
             if let cached = ThumbnailProvider.shared.cached(assetID: assetID, size: targetSize) {
-                image = cached
+                withAnimation(.easeOut(duration: 0.22)) { image = cached }
                 return
             }
             let loaded = await ThumbnailProvider.shared.load(assetID: assetID, size: targetSize)
             if !Task.isCancelled {
-                image = loaded
+                withAnimation(.easeOut(duration: 0.22)) { image = loaded }
             }
         }
     }
@@ -45,17 +52,14 @@ struct AsyncThumbnail: View {
 actor ThumbnailProvider {
     static let shared = ThumbnailProvider()
 
-    private var cache: [String: UIImage] = [:]
-    private var order: [String] = []
-    private let limit = 400
+    private let limit = 500
 
     private func key(_ assetID: String, _ size: CGSize) -> String {
         "\(assetID)|\(Int(size.width))x\(Int(size.height))"
     }
 
     nonisolated func cached(assetID: String, size: CGSize) -> UIImage? {
-        // 缓存读取放到同步队列，避免 await 抖动
-        return CacheBox.shared.get(key: "\(assetID)|\(Int(size.width))x\(Int(size.height))")
+        CacheBox.shared.get(key: "\(assetID)|\(Int(size.width))x\(Int(size.height))")
     }
 
     func load(assetID: String, size: CGSize) async -> UIImage? {
@@ -68,7 +72,7 @@ actor ThumbnailProvider {
                 continuation.resume(returning: result)
             }
         }
-        if let image = image {
+        if let image {
             CacheBox.shared.set(key: cacheKey, image: image, limit: limit)
         }
         return image

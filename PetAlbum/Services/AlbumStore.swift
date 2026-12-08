@@ -58,6 +58,10 @@ final class AlbumStore: ObservableObject {
     @Published private(set) var mediaItems: [MediaItem] = []
     @Published private(set) var phase: ScanPhase = .idle
     @Published private(set) var lastScanDate: Date?
+    /// 是否已完成首次引导
+    @Published private(set) var hasSeenOnboarding: Bool = false
+    /// 收藏筛选（首页用）
+    @Published var showFavoritesOnly: Bool = false
 
     /// 识别灵敏度（特征距离阈值），越小越严格
     @Published var distanceThreshold: Float = PetClusterer.defaultDistanceThreshold {
@@ -90,6 +94,7 @@ final class AlbumStore: ObservableObject {
         var lastScanDate: Date?
         var distanceThreshold: Float
         var maxDayGap: Int
+        var hasSeenOnboarding: Bool?
     }
 
     init() {
@@ -350,6 +355,130 @@ final class AlbumStore: ObservableObject {
         save()
     }
 
+    func markOnboardingSeen() {
+        hasSeenOnboarding = true
+        saveSettings()
+    }
+
+    // MARK: - 收藏 / 生日 / 备注
+
+    func toggleFavorite(assetID: String) {
+        guard let index = mediaItems.firstIndex(where: { $0.id == assetID }) else { return }
+        mediaItems[index].isFavorite.toggle()
+        save()
+    }
+
+    func toggleFavorite(petID: UUID) {
+        guard let index = pets.firstIndex(where: { $0.id == petID }) else { return }
+        pets[index].isFavorite.toggle()
+        save()
+    }
+
+    func setBirthday(petID: UUID, birthday: Date?) {
+        guard let index = pets.firstIndex(where: { $0.id == petID }) else { return }
+        pets[index].birthday = birthday
+        save()
+    }
+
+    func setNote(petID: UUID, note: String) {
+        guard let index = pets.firstIndex(where: { $0.id == petID }) else { return }
+        pets[index].note = note
+        save()
+    }
+
+    /// 收藏的影像（跨宠物）
+    var favoriteMedia: [MediaItem] {
+        mediaItems.filter(\.isFavorite).sorted { $0.creationDate > $1.creationDate }
+    }
+
+    var totalMediaCount: Int { mediaItems.count }
+
+    // MARK: - 统计
+
+    func statistics(for petID: UUID) -> PetStatistics {
+        let items = media(for: petID)
+        var stats = PetStatistics()
+        stats.photoCount = items.filter { $0.kind == .photo }.count
+        stats.videoCount = items.filter { $0.kind == .video }.count
+        guard let first = items.first, let last = items.last else { return stats }
+
+        stats.spanDays = Calendar.current.dateComponents([.day], from: first.creationDate, to: last.creationDate).day ?? 0
+
+        let calendar = Calendar.current
+        var buckets: [String: Int] = [:]
+        var dates: [String: Date] = [:]
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM"
+
+        for item in items {
+            let key = formatter.string(from: item.creationDate)
+            buckets[key, default: 0] += 1
+            if dates[key] == nil {
+                let comps = calendar.dateComponents([.year, .month], from: item.creationDate)
+                dates[key] = calendar.date(from: comps) ?? item.creationDate
+            }
+        }
+
+        let ordered = buckets.keys.sorted()
+        stats.monthlyCounts = ordered.map { key in
+            MonthBucket(id: key, date: dates[key] ?? Date(), count: buckets[key] ?? 0)
+        }
+        stats.busiestMonth = stats.monthlyCounts.max { $0.count < $1.count }
+        if !stats.monthlyCounts.isEmpty {
+            stats.averagePerMonth = Double(items.count) / Double(stats.monthlyCounts.count)
+        }
+        return stats
+    }
+
+    /// 按年分组（详情页时间轴用）
+    func groupedByYear(_ items: [MediaItem]) -> [MediaGroup] {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年"
+
+        var order: [String] = []
+        var buckets: [String: [MediaItem]] = [:]
+        for item in items {
+            let key = formatter.string(from: item.creationDate)
+            if buckets[key] == nil {
+                buckets[key] = []
+                order.append(key)
+            }
+            buckets[key]?.append(item)
+        }
+        return order.map { key in
+            MediaGroup(id: key, title: key, date: buckets[key]?.first?.creationDate ?? Date(), items: buckets[key] ?? [])
+        }
+    }
+
+    /// 按天分组（升序，时间轴用）
+    func groupedByDay(_ items: [MediaItem]) -> [MediaGroup] {
+        let calendar = Calendar.current
+        var order: [Date] = []
+        var buckets: [Date: [MediaItem]] = [:]
+        for item in items {
+            let comps = calendar.dateComponents([.year, .month, .day], from: item.creationDate)
+            let day = calendar.date(from: comps) ?? item.creationDate
+            if buckets[day] == nil {
+                buckets[day] = []
+                order.append(day)
+            }
+            buckets[day]?.append(item)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日"
+        return order.sorted().map { day in
+            MediaGroup(
+                id: "\(day.timeIntervalSince1970)",
+                title: formatter.string(from: day),
+                date: day,
+                items: buckets[day] ?? []
+            )
+        }
+    }
+
     // MARK: - 成长里程碑
 
     func milestones(for petID: UUID) -> [Milestone] {
@@ -433,7 +562,8 @@ final class AlbumStore: ObservableObject {
         let meta = Meta(
             lastScanDate: lastScanDate,
             distanceThreshold: distanceThreshold,
-            maxDayGap: maxDayGap
+            maxDayGap: maxDayGap,
+            hasSeenOnboarding: hasSeenOnboarding
         )
         if let data = try? encoder.encode(meta) {
             try? data.write(to: metaFile, options: .atomic)
@@ -457,6 +587,7 @@ final class AlbumStore: ObservableObject {
             lastScanDate = meta.lastScanDate
             distanceThreshold = meta.distanceThreshold
             maxDayGap = meta.maxDayGap
+            hasSeenOnboarding = meta.hasSeenOnboarding ?? false
         }
         if !pets.isEmpty {
             phase = .finished

@@ -8,8 +8,8 @@ on:
 jobs:
   build:
     name: Build PetAlbum
-    runs-on: macos-15
-    timeout-minutes: 30
+    runs-on: macos-26
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -19,6 +19,13 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Select latest Xcode
+        run: |
+          LATEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Using $LATEST"
+          sudo xcode-select -switch "$LATEST"
+          xcodebuild -version
 
       - name: Install XcodeGen
         run: |
@@ -44,6 +51,7 @@ jobs:
             DEVELOPMENT_TEAM="" \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
+            SWIFT_OPTIMIZATION_LEVEL=-O \
             build
 
       - name: Package unsigned IPA

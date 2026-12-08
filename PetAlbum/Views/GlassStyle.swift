@@ -10,18 +10,13 @@ struct GlassSurface: ViewModifier {
     var strokeOpacity: Double = 0.45
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
-            content.glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
+            content.glassEffect(glass, in: shape)
         } else {
             content
-                .background(
-                    .ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: 0.9)
-                )
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: 0.9))
                 .shadow(color: Color.black.opacity(0.07), radius: 20, x: 0, y: 10)
         }
     }
@@ -135,6 +130,34 @@ struct PrimaryGlassButton: View {
     }
 }
 
+/// 次级玻璃按钮
+struct SecondaryGlassButton: View {
+    let title: String
+    var systemImage: String?
+    var action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+            }
+            .foregroundStyle(Theme.accentDeep)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 15)
+            .glassSurface(cornerRadius: 18, interactive: true)
+        }
+        .buttonStyle(PressableButtonStyle())
+    }
+}
+
 /// 按下时轻微缩放
 struct PressableButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -164,5 +187,33 @@ struct GlassSectionHeader: View {
             Spacer()
         }
         .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - 空状态
+
+struct EmptyGlassState: View {
+    let systemImage: String
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: systemImage)
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(Theme.accent.opacity(0.7))
+            Text(title)
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.primaryText)
+            Text(message)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.secondaryText)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 34)
+        .padding(.horizontal, 24)
+        .glassSurface(cornerRadius: 28)
     }
 }

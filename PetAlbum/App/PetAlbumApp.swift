@@ -8,7 +8,7 @@ struct PetAlbumApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
-                .preferredColorScheme(nil)
+                .tint(Theme.accent)
         }
     }
 }
