@@ -10,12 +10,18 @@ struct AsyncThumbnail: View {
     var showsPlaceholderIcon: Bool = true
 
     @State private var image: UIImage?
+    @State private var loadedID: String?
     @State private var didAppear = false
+
+    /// 只有当前 assetID 对应的图才算数，否则会短暂显示上一张
+    private var displayImage: UIImage? {
+        loadedID == assetID ? image : nil
+    }
 
     var body: some View {
         ZStack {
-            if let image {
-                Image(uiImage: image)
+            if let displayImage {
+                Image(uiImage: displayImage)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
@@ -37,13 +43,14 @@ struct AsyncThumbnail: View {
         .onAppear { didAppear = true }
         .task(id: assetID) {
             if let cached = ThumbnailProvider.shared.cached(assetID: assetID, size: targetSize) {
-                withAnimation(.easeOut(duration: 0.22)) { image = cached }
+                image = cached
+                loadedID = assetID
                 return
             }
             let loaded = await ThumbnailProvider.shared.load(assetID: assetID, size: targetSize)
-            if !Task.isCancelled {
-                withAnimation(.easeOut(duration: 0.22)) { image = loaded }
-            }
+            guard !Task.isCancelled else { return }
+            image = loaded
+            loadedID = assetID
         }
     }
 }
@@ -90,7 +97,13 @@ final class CacheBox: @unchecked Sendable {
     func get(key: String) -> UIImage? {
         lock.lock()
         defer { lock.unlock() }
-        return storage[key]
+        guard let hit = storage[key] else { return nil }
+        // 命中即提到队尾，否则热图会按插入顺序被先淘汰
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+            order.append(key)
+        }
+        return hit
     }
 
     func set(key: String, image: UIImage, limit: Int) {

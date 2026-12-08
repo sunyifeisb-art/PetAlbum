@@ -261,22 +261,16 @@ private struct SliderCompare: View {
                     cornerRadius: 24
                 )
 
+                // 两张图共用同一套几何，只靠 mask 露出左边，图片本身不被压缩
                 AsyncThumbnail(
                     assetID: beforeID,
                     targetSize: CGSize(width: 900, height: 900),
-                    cornerRadius: 0
+                    cornerRadius: 24
                 )
-                .frame(width: width * ratio, alignment: .leading)
-                .clipped()
-                .clipShape(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 24,
-                        bottomLeadingRadius: 24,
-                        bottomTrailingRadius: 0,
-                        topTrailingRadius: 0,
-                        style: .continuous
-                    )
-                )
+                .mask(alignment: .leading) {
+                    Rectangle()
+                        .frame(width: width * ratio)
+                }
 
                 Rectangle()
                     .fill(.white.opacity(0.9))
