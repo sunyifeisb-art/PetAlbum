@@ -216,7 +216,6 @@ final class AlbumStore: ObservableObject {
             return
         }
 
-        let total = candidates.count
         let threshold = distanceThreshold
         let gap = maxDayGap
 

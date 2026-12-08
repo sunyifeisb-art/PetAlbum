@@ -43,10 +43,14 @@ final class PhotoLibraryService: NSObject {
         PHPhotoLibrary.shared().unregisterChangeObserver(self)
     }
 
-    /// 受限访问时，让用户追加授权的照片
+    /// 受限访问时，让用户追加授权的照片。
+    /// 这个接口在不同 SDK 里的 Swift 名不完全一致，用 selector 调用避开版本差异。
     func presentLimitedPicker(from controller: UIViewController?) {
         guard let controller else { return }
-        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller)
+        let selector = NSSelectorFromString("presentLimitedLibraryPickerFromViewController:")
+        let target = PHPhotoLibrary.shared()
+        guard target.responds(to: selector) else { return }
+        _ = target.perform(selector, with: controller)
     }
 
     func isLimited() -> Bool {
