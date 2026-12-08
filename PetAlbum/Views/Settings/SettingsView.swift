@@ -42,9 +42,9 @@ struct SettingsView: View {
                     SectionCard(title: "时间连贯性", subtitle: "同一只宠物两次出现间隔超过这个天数，会被拆成两只") {
                         VStack(spacing: 10) {
                             HStack {
-                                Text("1 天")
+                                Text("1 个月")
                                 Spacer()
-                                Text("\(store.maxDayGap) 天")
+                                Text(gapText(store.maxDayGap))
                                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                                     .foregroundStyle(Theme.accentDeep)
                                 Spacer()
@@ -67,7 +67,7 @@ struct SettingsView: View {
 
                     VStack(spacing: 10) {
                         SecondaryGlassButton(title: "重新扫描相册", systemImage: "arrow.clockwise") {
-                            store.clearResults()
+                            // 不清空：apply() 会按影像交集把名字/生日/备注/收藏原样继承回来
                             store.startScan()
                             dismiss()
                         }
@@ -125,6 +125,13 @@ struct SettingsView: View {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(v) (\(b))"
+    }
+
+    /// 把天数换成「N 天 / N 个月 / N 年」的自然说法
+    private func gapText(_ days: Int) -> String {
+        if days < 60 { return "\(days) 天" }
+        if days < 720 { return "\(days / 30) 个月" }
+        return String(format: "%.1f 年", Double(days) / 365)
     }
 
     private var lastScanText: String {

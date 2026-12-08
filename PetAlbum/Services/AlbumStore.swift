@@ -513,8 +513,14 @@ final class AlbumStore: ObservableObject {
             }
             buckets[key]?.append(item)
         }
-        return order.map { key in
-            MediaGroup(id: key, title: key, date: buckets[key]?.first?.creationDate ?? Date(), items: buckets[key] ?? [])
+        // 按年份正序排：时间轴要从最早长到最近，不能依赖插入顺序
+        return order.sorted().map { key in
+            MediaGroup(
+                id: key,
+                title: key,
+                date: buckets[key]?.min(by: { $0.creationDate < $1.creationDate })?.creationDate ?? Date(),
+                items: (buckets[key] ?? []).sorted { $0.creationDate < $1.creationDate }
+            )
         }
     }
 
@@ -540,7 +546,7 @@ final class AlbumStore: ObservableObject {
                 id: "\(day.timeIntervalSince1970)",
                 title: formatter.string(from: day),
                 date: day,
-                items: buckets[day] ?? []
+                items: (buckets[day] ?? []).sorted { $0.creationDate < $1.creationDate }
             )
         }
     }
