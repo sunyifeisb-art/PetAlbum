@@ -14,6 +14,13 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
+                if store.phase.isRunning {
+                    ScanProgressBanner(phase: store.phase, progress: store.phase.progress) {
+                        store.cancelScan()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
                 HomeSummaryCard()
 
                 if store.hasLibraryChanges {
@@ -80,6 +87,59 @@ struct HomeView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - 后台更新中
+
+private struct ScanProgressBanner: View {
+    let phase: ScanPhase
+    let progress: Double
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 11) {
+            ZStack {
+                Circle()
+                    .stroke(Theme.accent.opacity(0.18), lineWidth: 3)
+                Circle()
+                    .trim(from: 0, to: max(progress, 0.02))
+                    .stroke(Theme.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.25), value: progress)
+            }
+            .frame(width: 24, height: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(phase.title)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.primaryText)
+                Text(progressDetail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+
+            Spacer(minLength: 6)
+
+            Button(action: onCancel) {
+                Text("暂停")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Theme.separator.opacity(0.5), in: Capsule())
+            }
+            .buttonStyle(PressableButtonStyle())
+        }
+        .padding(12)
+        .glassSurface(cornerRadius: 20)
+    }
+
+    private var progressDetail: String {
+        if case .analyzing(let done, let total) = phase, total > 0 {
+            return "(done) / (total) · 可以继续浏览"
+        }
+        return "可以继续浏览，完成后自动更新"
     }
 }
 

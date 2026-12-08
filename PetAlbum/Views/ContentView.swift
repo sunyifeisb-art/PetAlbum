@@ -30,7 +30,13 @@ struct ContentView: View {
                         case .failed(let message):
                             ScanFailureView(message: message, showSettings: $showSettings)
                         default:
-                            ScanningView()
+                            // 已经有结果时重新扫描，不要把首页整屏顶掉：
+                            // 用户正在看的东西不该因为后台更新而消失
+                            if store.hasContent {
+                                HomeView(showSettings: $showSettings)
+                            } else {
+                                ScanningView()
+                            }
                         }
                     }
                 }
