@@ -309,6 +309,8 @@ final class AlbumStore: ObservableObject {
         }
 
         for (index, clusterID) in assignments.enumerated() where clusterID >= 0 {
+            // 聚类结果与影像一一对应，这里仍守住边界：越界直接崩，代价太大
+            guard detected.indices.contains(index) else { continue }
             var item = detected[index]
             // 收藏是用户手动标的，重扫不能丢
             if let fav = oldFavoriteByAsset[item.id] {
