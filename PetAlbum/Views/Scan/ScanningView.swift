@@ -77,6 +77,7 @@ struct ScanningView: View {
             Spacer()
 
             SecondaryGlassButton(title: "暂停扫描", systemImage: "pause.circle") {
+                Haptics.tap()
                 store.cancelScan()
             }
             .padding(.horizontal, 40)

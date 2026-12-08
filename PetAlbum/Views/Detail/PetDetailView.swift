@@ -12,6 +12,7 @@ struct PetDetailView: View {
     @State private var draftNote = ""
     @State private var showNoteEditor = false
     @State private var showMerge = false
+    @State private var showCompare = false
 
     private var pet: Pet? { store.pet(with: petID) }
     private var items: [MediaItem] { store.media(for: petID) }
@@ -34,6 +35,16 @@ struct PetDetailView: View {
                         NoteCard(note: pet.note) {
                             draftNote = pet.note
                             showNoteEditor = true
+                        }
+                    }
+
+                    if items.count >= 2 {
+                        CompareEntryCard(
+                            first: items.first,
+                            latest: items.last,
+                            pet: pet
+                        ) {
+                            showCompare = true
                         }
                     }
 
@@ -131,6 +142,9 @@ struct PetDetailView: View {
                 store.setNote(petID: petID, note: draftNote)
             }
         }
+        .sheet(isPresented: $showCompare) {
+            GrowthCompareView(petID: petID)
+        }
         .sheet(isPresented: $showMerge) {
             MergeSheet(current: pet) { targetID in
                 store.merge(petID: petID, into: targetID)
@@ -143,6 +157,67 @@ struct PetDetailView: View {
     private func dismissToRoot() {
         showMerge = false
         dismissSelf()
+    }
+}
+
+// MARK: - 成长对比入口
+
+private struct CompareEntryCard: View {
+    let first: MediaItem?
+    let latest: MediaItem?
+    let pet: Pet
+    var onTap: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            onTap()
+        } label: {
+            VStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        if let first {
+                            AsyncThumbnail(
+                                assetID: first.id,
+                                targetSize: CGSize(width: 300, height: 300),
+                                cornerRadius: 14
+                            )
+                            .frame(width: 62, height: 62)
+                        }
+                    }
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.accent)
+
+                    ZStack {
+                        if let latest {
+                            AsyncThumbnail(
+                                assetID: latest.id,
+                                targetSize: CGSize(width: 300, height: 300),
+                                cornerRadius: 14
+                            )
+                            .frame(width: 62, height: 62)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("看它长大的样子")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(Theme.primaryText)
+                        Text("第一次和最近，并排或滑动对比")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.tertiaryText)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.tertiaryText)
+                }
+            }
+            .padding(12)
+            .glassSurface(cornerRadius: 20, interactive: true)
+        }
+        .buttonStyle(PressableButtonStyle())
     }
 }
 

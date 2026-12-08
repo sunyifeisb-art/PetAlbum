@@ -44,7 +44,12 @@ struct ContentView: View {
                 SettingsView()
             }
             .task {
+                // 引导还没看完就不要抢先弹权限；等用户真正进入主界面再续扫
+                guard store.hasSeenOnboarding else { return }
                 store.startScanIfNeeded()
+            }
+            .onChange(of: store.hasSeenOnboarding) { _, seen in
+                if seen { store.startScanIfNeeded() }
             }
         }
         .tint(Theme.accent)

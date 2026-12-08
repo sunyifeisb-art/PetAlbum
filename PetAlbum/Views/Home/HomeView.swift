@@ -204,7 +204,7 @@ struct PetRowCard: View {
                         .background(Theme.tint(for: pet.species).opacity(0.14), in: Capsule())
                 }
 
-                Text("\(pet.ageDescription) · \(pet.spanDescription)的记录")
+                Text(subtitleLine)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
@@ -226,6 +226,14 @@ struct PetRowCard: View {
         }
         .padding(12)
         .glassSurface(cornerRadius: 24)
+    }
+
+    /// 没填生日时 ageDescription 就是 spanDescription，直接拼会重复成「1.2 年 · 1.2 年的记录」
+    private var subtitleLine: String {
+        if pet.birthday != nil {
+            return "\(pet.ageDescription) · \(pet.spanDescription)的记录"
+        }
+        return "\(pet.spanDescription)的记录"
     }
 }
 

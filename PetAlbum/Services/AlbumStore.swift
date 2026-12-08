@@ -78,6 +78,8 @@ final class AlbumStore: ObservableObject {
 
     private let library = PhotoLibraryService.shared
     private var scanTask: Task<Void, Never>?
+    /// Task.detached 不继承父任务的取消状态，得自己传一个可跨线程的开关
+    private var cancelFlag: CancelFlag?
 
     // MARK: - 持久化路径
 
@@ -156,9 +158,12 @@ final class AlbumStore: ObservableObject {
     }
 
     func cancelScan() {
+        cancelFlag?.set()
         scanTask?.cancel()
         scanTask = nil
-        phase = .idle
+        cancelFlag = nil
+        // 已经归类好的部分保留下来；什么都没有才回到初始态
+        phase = hasContent ? .finished : .idle
     }
 
     private func performScan() async {
@@ -187,6 +192,9 @@ final class AlbumStore: ObservableObject {
         let threshold = distanceThreshold
         let gap = maxDayGap
 
+        let flag = CancelFlag()
+        cancelFlag = flag
+
         // 识别放到后台线程，主线程只负责刷新进度
         let analyzed: [(item: MediaItem, print: [Float]?)] = await Task.detached(priority: .userInitiated) { [weak self] in
             var output: [(MediaItem, [Float]?)] = []
@@ -195,7 +203,7 @@ final class AlbumStore: ObservableObject {
 
             for (index, candidate) in candidates.enumerated() {
                 // 取消时保留已识别的部分，不白扫
-                if Task.isCancelled { break }
+                if flag.isSet { break }
 
                 if let cgImage = library.requestAnalysisImage(for: candidate.id),
                    let result = AnimalDetector.detect(in: cgImage) {
@@ -561,9 +569,11 @@ final class AlbumStore: ObservableObject {
         var stats = PetStatistics()
         stats.photoCount = items.filter { $0.kind == .photo }.count
         stats.videoCount = items.filter { $0.kind == .video }.count
-        guard let first = items.first, let last = items.last else { return stats }
+        // media(for:) 不保证有序，跨度和「拍得最多的月份」都不能依赖 first/last
+        guard let earliest = items.map(\.creationDate).min(),
+              let latest = items.map(\.creationDate).max() else { return stats }
 
-        stats.spanDays = Calendar.current.dateComponents([.day], from: first.creationDate, to: last.creationDate).day ?? 0
+        stats.spanDays = Calendar.current.dateComponents([.day], from: earliest, to: latest).day ?? 0
 
         let calendar = Calendar.current
         var buckets: [String: Int] = [:]
@@ -763,5 +773,24 @@ final class AlbumStore: ObservableObject {
         if !pets.isEmpty {
             phase = .finished
         }
+    }
+}
+
+/// 可跨线程传递的取消开关。
+/// Task.detached 不继承父任务的取消状态，所以识别循环只能靠这个显式开关停下来。
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }
