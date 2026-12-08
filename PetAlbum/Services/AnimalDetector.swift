@@ -100,11 +100,12 @@ enum AnimalDetector {
         guard let observation = request.results?.first as? VNFeaturePrintObservation else {
             return nil
         }
-        var vector = [Float](repeating: 0, count: observation.elementCount)
-        vector.withUnsafeMutableBytes { buffer in
-            if let address = buffer.baseAddress {
-                _ = observation.copyData(to: address, length: buffer.count)
-            }
+        let data = observation.data
+        let count = data.count / MemoryLayout<Float>.size
+        guard count > 0 else { return nil }
+        var vector = [Float](repeating: 0, count: count)
+        _ = vector.withUnsafeMutableBytes { buffer in
+            data.copyBytes(to: buffer)
         }
         return vector
     }

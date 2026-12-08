@@ -58,9 +58,9 @@ struct MediaItem: Identifiable, Codable, Hashable {
     /// 拍摄 / 创建时间
     let creationDate: Date
     let kind: MediaKind
-    let species: AnimalSpecies
+    var species: AnimalSpecies
     /// 动物识别的置信度（0...1）
-    let confidence: Float
+    var confidence: Float
     let pixelWidth: Int
     let pixelHeight: Int
     /// 视频时长（秒），照片为 0
