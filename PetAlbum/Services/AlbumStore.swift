@@ -89,6 +89,8 @@ final class AlbumStore: ObservableObject {
     private var scanTask: Task<Void, Never>?
     /// Task.detached 不继承父任务的取消状态，得自己传一个可跨线程的开关
     private var cancelFlag: CancelFlag?
+    /// 扫描代数：旧扫描即使跑完，也不能把结果写进已经重新开始的相册
+    private var scanGeneration = 0
 
     // MARK: - 持久化路径
 
@@ -160,7 +162,14 @@ final class AlbumStore: ObservableObject {
     }
 
     func startScan() {
+        // 先叫停上一次：识别跑在 detached 任务里，不继承 cancel，
+        // 只 cancel 外层会让旧扫描继续跑完并 apply()，把新结果覆盖掉。
+        cancelFlag?.set()
+        cancelFlag = nil
         scanTask?.cancel()
+        scanTask = nil
+
+        scanGeneration += 1
         scanTask = Task { [weak self] in
             await self?.performScan()
         }
@@ -176,6 +185,7 @@ final class AlbumStore: ObservableObject {
     }
 
     private func performScan() async {
+        let generation = scanGeneration
         phase = .requestingPermission
 
         let status = await library.requestAuthorization()
@@ -236,6 +246,7 @@ final class AlbumStore: ObservableObject {
         library.releaseIndex()
 
         guard !analyzed.isEmpty else {
+            guard generation == scanGeneration else { return }
             // 一张都没识别到，但用户手动填过的东西不能丢：保留原有宠物
             if pets.isEmpty {
                 mediaItems = []
@@ -260,6 +271,8 @@ final class AlbumStore: ObservableObject {
             )
         }.value
 
+        // 这一轮扫描已经被新一轮取代：结果作废，别覆盖新数据
+        guard generation == scanGeneration else { return }
         apply(assignments: assignments, detected: items)
     }
 
