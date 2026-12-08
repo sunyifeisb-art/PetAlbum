@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PetDetailView: View {
     @EnvironmentObject private var store: AlbumStore
+    @Environment(\.dismiss) private var dismissSelf
     let petID: UUID
 
     @State private var tab: DetailTab = .timeline
@@ -10,7 +11,7 @@ struct PetDetailView: View {
     @State private var draftName = ""
     @State private var draftNote = ""
     @State private var showNoteEditor = false
-    @State private var selectedItem: MediaItem?
+    @State private var showMerge = false
 
     private var pet: Pet? { store.pet(with: petID) }
     private var items: [MediaItem] { store.media(for: petID) }
@@ -98,6 +99,15 @@ struct PetDetailView: View {
                     } label: {
                         Label(pet?.isFavorite == true ? "取消收藏" : "收藏", systemImage: "heart")
                     }
+
+                    if store.pets.count > 1 {
+                        Divider()
+                        Button {
+                            showMerge = true
+                        } label: {
+                            Label("合并到另一只", systemImage: "arrow.triangle.merge")
+                        }
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 15, weight: .semibold))
@@ -121,6 +131,91 @@ struct PetDetailView: View {
                 store.setNote(petID: petID, note: draftNote)
             }
         }
+        .sheet(isPresented: $showMerge) {
+            MergeSheet(current: pet) { targetID in
+                store.merge(petID: petID, into: targetID)
+                dismissToRoot()
+            }
+        }
+    }
+
+    /// 合并后这只宠物已经不存在，退回上一级
+    private func dismissToRoot() {
+        showMerge = false
+        dismissSelf()
+    }
+}
+
+// MARK: - 合并
+
+private struct MergeSheet: View {
+    @EnvironmentObject private var store: AlbumStore
+    @Environment(\.dismiss) private var dismiss
+    let current: Pet?
+    let onPick: (UUID) -> Void
+
+    private var others: [Pet] {
+        store.pets.filter { $0.id != current?.id }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 12) {
+                    Text("把「\(current?.name ?? "")」的全部影像并到另一只，重复的名字和备注会保留。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 4)
+
+                    ForEach(others) { pet in
+                        Button {
+                            Haptics.select()
+                            onPick(pet.id)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                if let cover = pet.coverAssetID {
+                                    AsyncThumbnail(
+                                        assetID: cover,
+                                        targetSize: CGSize(width: 160, height: 160),
+                                        cornerRadius: 14
+                                    )
+                                    .frame(width: 52, height: 52)
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(pet.name)
+                                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(Theme.primaryText)
+                                    Text("\(pet.totalCount) 条影像 · \(pet.spanDescription)")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Theme.tertiaryText)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Theme.tertiaryText)
+                            }
+                            .padding(10)
+                            .glassSurface(cornerRadius: 18)
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+            }
+            .scrollIndicators(.hidden)
+            .background(AuroraBackground())
+            .navigationTitle("合并到")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

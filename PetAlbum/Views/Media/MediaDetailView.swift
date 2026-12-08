@@ -188,6 +188,26 @@ struct MediaDetailView: View {
                             if let petID = current.petID, let pet = store.pet(with: petID) {
                                 Text("属于「\(pet.name)」")
                             }
+
+                            if store.pets.count > 1 {
+                                Menu {
+                                    ForEach(store.pets) { pet in
+                                        Button {
+                                            Haptics.select()
+                                            store.moveMedia(assetID: current.id, to: pet.id)
+                                        } label: {
+                                            if pet.id == current.petID {
+                                                Label(pet.name, systemImage: "checkmark")
+                                            } else {
+                                                Text(pet.name)
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Label("改放到其他宠物", systemImage: "arrow.triangle.branch")
+                                }
+                            }
+
                             Button(role: .destructive) {
                                 Haptics.warning()
                                 store.removeMedia(assetID: current.id)

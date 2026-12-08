@@ -64,6 +64,8 @@ final class AlbumStore: ObservableObject {
     @Published var showFavoritesOnly: Bool = false
     /// 被用户手动移出的影像，重扫时跳过
     @Published private(set) var excludedAssetIDs: [String] = []
+    /// 被用户手动改过归属的影像，重扫时沿用原来的宠物
+    @Published private(set) var pinnedAssetIDs: [String] = []
 
     /// 识别灵敏度（特征距离阈值），越小越严格
     @Published var distanceThreshold: Float = PetClusterer.defaultDistanceThreshold {
@@ -98,6 +100,7 @@ final class AlbumStore: ObservableObject {
         var maxDayGap: Int
         var hasSeenOnboarding: Bool?
         var excludedAssetIDs: [String]?
+        var pinnedAssetIDs: [String]?
     }
 
     init() {
@@ -265,6 +268,15 @@ final class AlbumStore: ObservableObject {
             clusterItems[clusterID, default: []].append(item)
         }
 
+        // 用户手动改过归属的影像，记下它原本属于谁，重扫后要还回去
+        var pinnedTarget: [String: UUID] = [:]
+        if !pinnedAssetIDs.isEmpty {
+            let pinned = Set(pinnedAssetIDs)
+            for item in mediaItems where pinned.contains(item.id) {
+                if let petID = item.petID { pinnedTarget[item.id] = petID }
+            }
+        }
+
         // 2. 老宠物按「影像重叠度」配对到新簇：重叠最多的就是同一只
         var oldAssetsByPet: [UUID: Set<String>] = [:]
         for item in mediaItems {
@@ -342,7 +354,44 @@ final class AlbumStore: ObservableObject {
             petByCluster[clusterID] = pet
         }
 
-        let newPets = petByCluster.values.sorted { $0.totalCount > $1.totalCount }
+        var newPets = petByCluster.values.sorted { $0.totalCount > $1.totalCount }
+
+        // 5. 把用户手动指定过归属的影像还回原宠物，并重算受影响的两边
+        if !pinnedTarget.isEmpty {
+            let livingIDs = Set(newPets.map(\.id))
+            var touched = Set<UUID>()
+            for index in updated.indices {
+                guard let target = pinnedTarget[updated[index].id],
+                      livingIDs.contains(target),
+                      updated[index].petID != target else { continue }
+                if let old = updated[index].petID { touched.insert(old) }
+                updated[index].petID = target
+                touched.insert(target)
+            }
+            for petID in touched {
+                guard let petIndex = newPets.firstIndex(where: { $0.id == petID }) else { continue }
+                let owned = updated.filter { $0.petID == petID }
+                guard let first = owned.min(by: { $0.creationDate < $1.creationDate }),
+                      let last = owned.max(by: { $0.creationDate < $1.creationDate }) else {
+                    continue
+                }
+                newPets[petIndex].firstSeen = first.creationDate
+                newPets[petIndex].lastSeen = last.creationDate
+                newPets[petIndex].photoCount = owned.filter { $0.kind == .photo }.count
+                newPets[petIndex].videoCount = owned.filter { $0.kind == .video }.count
+                if let cover = newPets[petIndex].coverAssetID,
+                   !owned.contains(where: { $0.id == cover }) {
+                    newPets[petIndex].coverAssetID = first.id
+                }
+            }
+            // 被搬空的宠物要清掉
+            let emptied = newPets.filter { pet in
+                !updated.contains { $0.petID == pet.id }
+            }
+            if !emptied.isEmpty {
+                newPets.removeAll { pet in emptied.contains { $0.id == pet.id } }
+            }
+        }
 
         mediaItems = updated.filter { $0.petID != nil }
         pets = Array(newPets)
@@ -394,6 +443,52 @@ final class AlbumStore: ObservableObject {
     /// 撤销排除，让这张影像下次扫描时可以重新参与归类
     func restoreMedia(assetID: String) {
         excludedAssetIDs.removeAll { $0 == assetID }
+        save()
+    }
+
+    /// 把一张影像改放到另一只宠物名下（识别错了的手动纠正）
+    func moveMedia(assetID: String, to petID: UUID) {
+        guard let index = mediaItems.firstIndex(where: { $0.id == assetID }),
+              pets.contains(where: { $0.id == petID }) else { return }
+        let oldPetID = mediaItems[index].petID
+        mediaItems[index].petID = petID
+        if let oldPetID, oldPetID != petID {
+            recount(petID: oldPetID)
+        }
+        recount(petID: petID)
+        // 手动改过的归属，重扫时要保留，否则又被聚回去
+        if !pinnedAssetIDs.contains(assetID) {
+            pinnedAssetIDs.append(assetID)
+        }
+        save()
+    }
+
+    /// 把 sourceID 整只并进 targetID（同一只被拆成两只时的兜底）
+    func merge(petID sourceID: UUID, into targetID: UUID) {
+        guard sourceID != targetID,
+              let sourceIndex = pets.firstIndex(where: { $0.id == sourceID }),
+              let targetIndex = pets.firstIndex(where: { $0.id == targetID }) else { return }
+
+        let source = pets[sourceIndex]
+        let movedIDs = mediaItems.filter { $0.petID == sourceID }.map(\.id)
+        for i in mediaItems.indices where mediaItems[i].petID == sourceID {
+            mediaItems[i].petID = targetID
+        }
+        for id in movedIDs where !pinnedAssetIDs.contains(id) {
+            pinnedAssetIDs.append(id)
+        }
+
+        // 保留用户填过的信息：目标没名字来源、没生日、没备注时从来源补
+        if !pets[targetIndex].isUserNamed, source.isUserNamed {
+            pets[targetIndex].name = source.name
+            pets[targetIndex].isUserNamed = true
+        }
+        if pets[targetIndex].birthday == nil { pets[targetIndex].birthday = source.birthday }
+        if pets[targetIndex].note.isEmpty { pets[targetIndex].note = source.note }
+        if source.isFavorite { pets[targetIndex].isFavorite = true }
+
+        recount(petID: targetID)
+        pets.removeAll { $0.id == sourceID }
         save()
     }
 
@@ -636,7 +731,8 @@ final class AlbumStore: ObservableObject {
             distanceThreshold: distanceThreshold,
             maxDayGap: maxDayGap,
             hasSeenOnboarding: hasSeenOnboarding,
-            excludedAssetIDs: excludedAssetIDs
+            excludedAssetIDs: excludedAssetIDs,
+            pinnedAssetIDs: pinnedAssetIDs
         )
         if let data = try? encoder.encode(meta) {
             try? data.write(to: metaFile, options: .atomic)
@@ -662,6 +758,7 @@ final class AlbumStore: ObservableObject {
             maxDayGap = meta.maxDayGap
             hasSeenOnboarding = meta.hasSeenOnboarding ?? false
             excludedAssetIDs = meta.excludedAssetIDs ?? []
+            pinnedAssetIDs = meta.pinnedAssetIDs ?? []
         }
         if !pets.isEmpty {
             phase = .finished
