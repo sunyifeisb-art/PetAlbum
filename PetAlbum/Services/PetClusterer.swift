@@ -11,6 +11,9 @@ enum PetClusterer {
     /// 超过这个间隔即使长得像也不合并，避免把先养的猫和后养的猫混在一起
     static let defaultMaxDayGap: Int = 400
 
+    /// 参考样本上限：太少跟不上外貌变化，太多会拖慢距离计算
+    private static let maxReferences = 8
+
     /// 一个聚类簇
     private struct Cluster {
         var members: [Int]
@@ -79,8 +82,15 @@ enum PetClusterer {
                 if let clusterIndex = bestCluster, bestDistance <= distanceThreshold {
                     localClusters[clusterIndex].members.append(index)
                     localClusters[clusterIndex].dates.append(item.creationDate)
-                    if let print = print, localClusters[clusterIndex].referencePrints.count < 6 {
-                        localClusters[clusterIndex].referencePrints.append(print)
+                    if let print = print {
+                        // 滑动窗口：影像按时间正序进来，挤掉最老的样本。
+                        // 只留最早的几张会让成年后的照片匹配不上幼年样本，整只被拆开。
+                        var refs = localClusters[clusterIndex].referencePrints
+                        refs.append(print)
+                        if refs.count > maxReferences {
+                            refs.removeFirst(refs.count - maxReferences)
+                        }
+                        localClusters[clusterIndex].referencePrints = refs
                     }
                 } else {
                     localClusters.append(
@@ -165,6 +175,10 @@ enum PetClusterer {
                 large[target].dates.append(contentsOf: cluster.dates)
                 large[target].dates.sort()
                 large[target].referencePrints.append(contentsOf: cluster.referencePrints)
+                if large[target].referencePrints.count > maxReferences {
+                    let overflow = large[target].referencePrints.count - maxReferences
+                    large[target].referencePrints.removeFirst(overflow)
+                }
             } else {
                 large.append(cluster)
             }
